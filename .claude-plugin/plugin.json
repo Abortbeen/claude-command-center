@@ -1,6 +1,6 @@
 {
   "name": "command-center",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A sidebar listing every Claude Code session by project, with live status, that switches to the one you pick",
   "author": { "name": "Abortbeen" },
   "homepage": "https://github.com/Abortbeen/claude-command-center",

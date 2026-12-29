@@ -143,13 +143,23 @@ async function find($: EngineInterface, id: string): Promise<Session | undefined
   return (await listLive($)).find(one => one.id === id)
 }
 
-/** Makes the session one the daemon runs and answers its short id. */
-async function toBackground($: EngineInterface, target: Session): Promise<string> {
+/**
+ * Makes the session one the daemon runs and answers its short id. In a folder
+ * that is not trusted (the home folder never is for good) Claude Code has to
+ * ask first, which it can only do holding the terminal: `canAsk`.
+ */
+async function toBackground($: EngineInterface, target: Session, canAsk: boolean): Promise<string> {
   const live = await find($, target.id)
   if (live?.kind === 'background' && live.jobId) return live.jobId
-  const ran = await $.process.run(['claude', '--bg', '--resume', target.id], { cwd: target.cwd, timeoutMs: 30_000 })
-  const started = await find($, target.id)
-  if (ran.exitCode !== 0 || !started?.jobId) {
+  const argv = ['claude', '--bg', '--resume', target.id]
+  const ran = await $.process.run(argv, { cwd: target.cwd, timeoutMs: 30_000 })
+  let started = await find($, target.id)
+  if (!started?.jobId && canAsk && /not trusted/i.test(ran.stderr + ran.stdout)) {
+    await $.process.run(argv, { cwd: target.cwd, terminal: true })
+    started = await find($, target.id)
+    if (!started?.jobId) throw new Error('its folder was not trusted')
+  }
+  if (!started?.jobId) {
     throw new Error((ran.stderr || ran.stdout).trim().split('\n')[0] || 'the session did not start')
   }
   return started.jobId
@@ -189,7 +199,7 @@ async function host($: EngineInterface, first: Session): Promise<void> {
   while (next !== undefined && next.id !== me) {
     const shown: Session = next
     next = undefined
-    const jobId = await toBackground($, shown)
+    const jobId = await toBackground($, shown, true)
     await $.store.delete(requestKey(shown.id))
     await $.store.set(hostKey(shown.id), me)
     let isOpen = true
@@ -206,7 +216,7 @@ async function host($: EngineInterface, first: Session): Promise<void> {
         if (request === undefined) continue
         await $.store.delete(requestKey(shown.id))
         // Start what comes next before leaving, so that a failure keeps this one.
-        if (request.id !== me) await toBackground($, request).catch(() => undefined)
+        if (request.id !== me) await toBackground($, request, false).catch(() => undefined)
         next = request
         const { stdout } = await $.process.run(['ps', '-A', '-o', 'pid=,ppid=,args='])
         const viewer = pid === undefined ? undefined : descendant(stdout, pid, `claude attach ${jobId}`)

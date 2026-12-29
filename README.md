@@ -54,6 +54,7 @@ The session you pick takes the place of the one on screen, in the same terminal.
 
 - **What you leave keeps running.** Its task goes on in the background, and its status stays live in the list. Pick it again to come back.
 - **A saved conversation** is resumed as a background session first, then shown.
+- **A session in a folder you have not trusted** shows Claude Code's own trust question first. The home folder asks every time, because Claude Code never trusts it for good.
 - **A session open in another terminal** asks before it moves: it is closed there and continues here. A busy one is not moved.
 - **The session you started the terminal with** is marked `this terminal`. It stays beneath the others. Quit it to give the terminal back to your shell; the background sessions run on.
 

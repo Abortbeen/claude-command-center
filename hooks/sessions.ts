@@ -156,6 +156,13 @@ export function plan(target: Session, here: Here): Plan {
   return { kind: 'terminal', argv: ['claude', '--resume', target.id], cwd: target.cwd }
 }
 
+/** The same choice for the same id every time, so that a session keeps its color. */
+export function pick<T>(choices: readonly [T, ...T[]], id: string): T {
+  let hash = 0
+  for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
+  return choices[hash % choices.length] ?? choices[0]
+}
+
 export function oneLine(text: string): string {
   return text.replace(/[\s\u0000-\u001f\u007f-\u009f]+/g, ' ').trim()
 }

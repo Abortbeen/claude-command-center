@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Session, Status, View } from '../types'
-import { age, fit, group, merge, parseAgents, plan, readTranscript, tilde } from './sessions'
+import { age, fit, group, merge, parseAgents, pick, plan, readTranscript, tilde } from './sessions'
 import type { Saved } from './sessions'
 
 const PANE = 'command-center'
@@ -29,6 +29,10 @@ const LOOK: Record<Status, { mark: string; label: string; color?: string }> = {
   failed: { mark: '✗', label: 'Failed', color: 'error' },
   inactive: { mark: '○', label: 'Inactive' },
 }
+
+/** Theme colors, so that a light theme reads as well as a dark one. */
+const TITLES = ['text', 'suggestion', 'planMode', 'permission', 'merged', 'claude'] as const
+const HIGHLIGHT = 'userMessageBackground'
 
 type Known = { mtimeMs: number; saved: Saved | undefined }
 
@@ -121,7 +125,7 @@ async function toggle($: EngineInterface): Promise<void> {
     await $.ui.close({ id: PANE })
     return
   }
-  await $.ui.open({ id: PANE, title: TITLE, columns: 38, focus: true })
+  await $.ui.open({ id: PANE, title: TITLE, columns: 38, backgroundColor: 'transparent', focus: true })
   void refresh($, true)
 }
 
@@ -176,7 +180,7 @@ export const register: Register = (on, options) => {
     }
     if (options.autoOpen !== false) {
       void $.ui
-        .open({ id: PANE, title: TITLE, columns: 38 })
+        .open({ id: PANE, title: TITLE, columns: 38, backgroundColor: 'transparent' })
         .then(() => refresh($))
         .catch(() => undefined)
     }
@@ -211,18 +215,25 @@ export const register: Register = (on, options) => {
       })
       .filter(one => one.shown.length > 0)
 
+    const tab = (name: View['filter'], hotkey: string, label: string) => (
+      <Box {...(filter === name ? { backgroundColor: HIGHLIGHT } : {})}>
+        <Button key={`filter-${name}`} hotkey={hotkey} label={label} plain onPress={() => show($, name)}>
+          <Text bold={filter === name} dimColor={filter !== name}>{` ${label} `}</Text>
+        </Button>
+      </Box>
+    )
+
     return (
       <Box flexDirection="column">
-        <Box gap={1}>
-          <Button key="filter-all" hotkey="a" plain dimColor={filter !== 'all'}
-            onPress={() => show($, 'all')}>
-            {`All ${all.length}`}
-          </Button>
-          <Button key="filter-needs" hotkey="n" plain dimColor={filter !== 'needs'}
-            onPress={() => show($, 'needs')}>
-            {`Needs you ${waiting.length}`}
-          </Button>
+        <Text wrap="truncate-end">
+          <Text bold>{TITLE}</Text>
+          <Text dimColor>{'  by project'}</Text>
+        </Text>
+        <Box gap={2}>
+          {tab('all', 'a', `All ${all.length}`)}
+          {tab('needs', 'n', `Needs you ${waiting.length}`)}
         </Box>
+        <Text color="promptBorder">{'─'.repeat(width)}</Text>
         <Box flexDirection="column" overflowY="scroll">
           {chosen.length === 0 && <Text dimColor>{filter === 'needs' ? 'Nothing needs you.' : 'Looking for sessions…'}</Text>}
           {groups.map(one => (
@@ -233,10 +244,10 @@ export const register: Register = (on, options) => {
                 const isCurrent = row.id === id
                 const note = row.kind === 'interactive' && !isCurrent ? ' · other terminal' : ''
                 return (
-                  <Box flexDirection="column">
+                  <Box flexDirection="column" width={width} {...(isCurrent ? { backgroundColor: HIGHLIGHT } : {})}>
                     <Button key={row.id} plain {...(isCurrent ? { autoFocus: true as const } : {})} onPress={() => void open($, row)}>
                       <Text color={look.color} dimColor={!look.color}>{look.mark}</Text>
-                      <Text bold={isCurrent}>{` ${fit(row.title, width - 4)}`}</Text>
+                      <Text bold={isCurrent} color={pick(TITLES, row.id)}>{` ${fit(row.title, width - 4)}`}</Text>
                     </Button>
                     <Text dimColor wrap="truncate-end">
                       {`  ${isCurrent ? 'Current · ' : ''}${look.label} · ${age(now - row.updatedAt)}${note}`}

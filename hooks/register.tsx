@@ -221,7 +221,8 @@ async function host($: EngineInterface, first: Session): Promise<void> {
         const { stdout } = await $.process.run(['ps', '-A', '-o', 'pid=,ppid=,args='])
         const viewer = pid === undefined ? undefined : descendant(stdout, pid, `claude attach ${jobId}`)
         if (viewer === undefined) throw new Error('the open view was not found')
-        await $.process.run(['kill', '-TERM', String(viewer)])
+        // INT, since a shell prints a word over the screen for the others.
+        await $.process.run(['kill', '-INT', String(viewer)])
         break
       }
       await attached

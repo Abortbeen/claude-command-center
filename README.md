@@ -1,10 +1,28 @@
 # Command Center for Claude Code
 
-A sidebar that lists every Claude Code session on your machine, grouped by project, with live status. Pick one to switch to it.
+**All your Claude Code sessions in one sidebar. See what is running, what needs you, and switch with a click, without leaving your terminal.**
 
-- **Live status**: Working, Needs input, Idle, Done, Failed or Inactive, refreshed every 3 seconds.
-- **All sessions**: background sessions, sessions open in other terminals, and the 100 most recent saved conversations.
-- **Filter**: show only the sessions that need you.
+![Switching between three sessions while a task keeps running](docs/demo.gif)
+
+```
+/plugin install command-center --marketplace Abortbeen/claude-command-center
+```
+
+## Why
+
+Several sessions soon mean several terminals, and no way to tell which one is waiting for you. Command Center lists them all beside your conversation:
+
+- **Switch in place.** Pick a session and it takes over the same terminal, in about a second. The sidebar stays.
+- **Nothing stops.** The task you leave keeps running in the background. Come back whenever you like.
+- **See who needs you.** Working, Needs input, Idle, Done, Failed or Inactive, refreshed every 3 seconds. Press `n` to show only the sessions waiting for you.
+- **Every session, by project.** Background sessions, sessions open in other terminals, and your 100 most recent saved conversations.
+- **Keyboard or mouse.** `alt+a` opens it, `Tab` and `Enter` switch.
+
+| A task at work, and one that needs you | Switched away: the task is still working |
+| --- | --- |
+| ![The sidebar beside a running task](docs/sidebar.png) | ![Another session on screen while the first one works](docs/switched.png) |
+
+<sub>Recorded from real Claude Code sessions, in a demo folder with sample projects.</sub>
 
 ## Install
 

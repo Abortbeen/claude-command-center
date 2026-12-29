@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { fit, group, merge, parseAgents, plan, readTranscript, tilde } from '../hooks/sessions'
+import { descendant, fit, group, merge, parseAgents, plan, readTranscript, tilde } from '../hooks/sessions'
 import type { Session } from '../types'
 
 const make = (over: Partial<Session>): Session => ({
@@ -46,21 +46,37 @@ test('the current project comes first, and what needs you leads it', () => {
 })
 
 test('each kind of session is reached its own way', () => {
-  const here = { id: 'me', store: '/s', isBusy: false, isBackground: false }
-  expect(plan(make({ id: 'me' }), here).kind).toBe('none')
-  expect(plan(make({ kind: 'interactive' }), here).kind).toBe('refuse')
-  expect(plan(make({ kind: 'background', jobId: 'j' }), here)).toEqual({
-    kind: 'terminal', argv: ['claude', 'attach', 'j'], cwd: '/p',
-  })
-  expect(plan(make({}), here)).toEqual({ kind: 'load', id: 'a' })
-  expect(plan(make({}), { ...here, isBusy: true }).kind).toBe('terminal')
-  expect(plan(make({ store: '/other' }), here).kind).toBe('terminal')
-  expect(plan(make({}), { ...here, isBackground: true }).kind).toBe('refuse')
+  expect(plan(make({ id: 'me' }), 'me').kind).toBe('none')
+  expect(plan(make({}), 'me').kind).toBe('resume')
+  expect(plan(make({ kind: 'background', jobId: 'j' }), 'me').kind).toBe('attach')
+  expect(plan(make({ kind: 'interactive', status: 'idle' }), 'me').kind).toBe('move')
+  expect(plan(make({ kind: 'interactive', status: 'working' }), 'me').kind).toBe('refuse')
+  expect(plan(make({ kind: 'interactive', status: 'idle', store: undefined }), 'me').kind).toBe('refuse')
+})
+
+test('a session resumed and not prompted keeps its title and needs nobody', () => {
+  const file = { id: '1', title: 'Real title', cwd: '/p', updatedAt: 5, store: '/s' }
+  const row = make({ id: '1', kind: 'background', jobId: 'j1', title: 'j1', status: 'needs' })
+  expect(merge([row], [file]).map(s => [s.title, s.status])).toEqual([['Real title', 'idle']])
+  expect(merge([{ ...row, title: 'Named' }], [file]).map(s => [s.title, s.status])).toEqual([['Named', 'needs']])
 })
 
 test('text fits by terminal cells', () => {
   expect(fit('会话列表', 8)).toBe('会话列表')
   expect(fit('会话列表', 7)).toBe('会话列…')
-  expect(tilde('/home/me/x', '/home/me')).toBe('~/x')
-  expect(tilde('/home/meg', '/home/me')).toBe('/home/meg')
+  expect(tilde('/srv/example/x', '/srv/example')).toBe('~/x')
+  expect(tilde('/srv/example-other', '/srv/example')).toBe('/srv/example-other')
+})
+
+test('the view to end is the one under this terminal', () => {
+  const ps = [
+    '  10   1 claude',
+    '  11  10 /bin/sh -c trap … "$@" claude attach j1',
+    '  12  11 claude attach j1',
+    '  20   1 claude',
+    '  21  20 claude attach j1',
+  ].join('\n')
+  expect(descendant(ps, 10, 'claude attach j1')).toBe(12)
+  expect(descendant(ps, 20, 'claude attach j1')).toBe(21)
+  expect(descendant(ps, 10, 'claude attach j2')).toBeUndefined()
 })

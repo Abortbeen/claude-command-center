@@ -10,6 +10,8 @@ export type Session = {
   kind: 'background' | 'interactive' | 'saved'
   /** The short id `claude attach` takes; background sessions only. */
   jobId?: string
+  /** The process that runs it, when one does. */
+  pid?: number
   /** Milliseconds since the epoch. */
   updatedAt: number
   /** The folder of the transcript, which says what `/resume` can reach from here. */
@@ -23,6 +25,8 @@ declare module 'claude-code' {
     'command-center': {
       sessions: Shaped<Session[]>
       current: Shaped<string>
+      /** The session beneath this one, when this one was switched to in place. */
+      host: Shaped<string>
       view: Shaped<View>
     }
   }

@@ -48,25 +48,26 @@ To use another shortcut, bind `command:center` in `~/.claude/keybindings.json`. 
 
 To stop it opening by itself, turn off **Open at start** in `/config`.
 
-## What switching does
+## Switching
 
-| The session you pick | What happens |
-| --- | --- |
-| Saved, same project | It replaces the current conversation, as `/resume` does. The current one stays saved. |
-| Saved, another project, or picked while Claude is working | It opens on top with `claude --resume`. Exit it to come back. |
-| Background | It opens on top with `claude attach`. |
-| Open in another terminal | Not switched. Two processes on one conversation would mix them up. Run `/bg` in that terminal first, then pick it. |
+The session you pick takes the place of the one on screen, in the same terminal. The sidebar stays, so you can pick the next one from there.
 
-Inside a background session you opened this way, press `ctrl+z` to go back before picking another.
+- **What you leave keeps running.** Its task goes on in the background, and its status stays live in the list. Pick it again to come back.
+- **A saved conversation** is resumed as a background session first, then shown.
+- **A session open in another terminal** asks before it moves: it is closed there and continues here. A busy one is not moved.
+- **The session you started the terminal with** is marked `this terminal`. It stays beneath the others. Quit it to give the terminal back to your shell; the background sessions run on.
+
+Sessions you opened stay in the background until you stop them, in `claude agents` or with `claude stop <id>`.
 
 ## Limits
 
 - Claude Code decides where a pane docks. A plugin cannot choose the side.
-- Switching works in the terminal only, and opening a session on top is not supported on Windows.
+- Switching works in the terminal only, on Linux and macOS. It has been tested on Linux.
+- A session you opened yourself with `claude attach` shows the sidebar but cannot switch from it.
 
 ## Privacy
 
-The plugin runs `claude agents --json` and reads titles and folders from the transcripts in your Claude config folder. It sends nothing anywhere.
+The plugin runs `claude` and `ps` on your machine, and reads titles and folders from the transcripts in your Claude config folder. It sends nothing anywhere.
 
 ## Development
 

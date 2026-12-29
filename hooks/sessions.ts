@@ -10,6 +10,7 @@ type AgentRow = {
   status?: string
   state?: string
   startedAt?: number
+  pid?: number
 }
 
 export type Saved = Pick<Session, 'id' | 'title' | 'cwd' | 'updatedAt' | 'store'>
@@ -47,6 +48,7 @@ export function parseAgents(stdout: string): Session[] {
       status: statusOf(row),
       kind: isBackground ? 'background' : 'interactive',
       ...(isBackground && row.id ? { jobId: row.id } : {}),
+      ...(row.pid ? { pid: row.pid } : {}),
       updatedAt: row.startedAt ?? 0,
     })
   }
@@ -102,7 +104,19 @@ export function merge(live: readonly Session[], saved: readonly Saved[]): Sessio
     if (seen.has(one.id)) continue
     seen.add(one.id)
     const file = byId.get(one.id)
-    out.push(file ? { ...one, updatedAt: Math.max(one.updatedAt, file.updatedAt), store: file.store } : one)
+    if (!file) {
+      out.push(one)
+      continue
+    }
+    // Resumed in the background and not prompted since: Claude Code names it by
+    // its short id and counts it as waiting, though it asks nothing.
+    const isUntouched = one.kind === 'background' && one.title === one.jobId
+    out.push({
+      ...one,
+      ...(isUntouched ? { title: file.title, status: one.status === 'needs' ? 'idle' : one.status } : {}),
+      updatedAt: Math.max(one.updatedAt, file.updatedAt),
+      store: file.store,
+    })
   }
   for (const one of saved) {
     if (!seen.has(one.id)) out.push({ ...one, status: 'inactive', kind: 'saved' })
@@ -127,33 +141,49 @@ export function group(sessions: readonly Session[], currentId: string): Group[] 
 }
 
 export type Plan =
+  /** Already on screen. */
   | { kind: 'none' }
   | { kind: 'refuse'; reason: string }
-  | { kind: 'load'; id: string }
-  | { kind: 'terminal'; argv: string[]; cwd: string }
+  /** Run by the daemon: attach to it. */
+  | { kind: 'attach' }
+  /** A transcript only: hand it to the daemon, then attach. */
+  | { kind: 'resume' }
+  /** Idle in another terminal: ask, close it there, then as `resume`. */
+  | { kind: 'move' }
 
-/** The session the sidebar is drawn in. */
-export type Here = { id: string; store: string; isBusy: boolean; isBackground: boolean }
+/** How to bring a session on screen in this terminal. */
+export function plan(target: Session, currentId: string): Plan {
+  if (target.id === currentId) return { kind: 'none' }
+  if (target.kind === 'background') return { kind: 'attach' }
+  if (target.kind === 'saved') return { kind: 'resume' }
+  if (target.status === 'working' || target.status === 'needs') {
+    return { kind: 'refuse', reason: 'It is busy in another terminal. Pick it again once it is idle.' }
+  }
+  if (target.store === undefined) {
+    return { kind: 'refuse', reason: 'It is open in another terminal and has no conversation yet.' }
+  }
+  return { kind: 'move' }
+}
 
 /**
- * How to reach a session from this one. One open in another terminal is left
- * alone: a second process on its transcript would interleave two conversations.
+ * The process under `root` whose command line ends in `command`, from the
+ * output of `ps -A -o pid=,ppid=,args=`. Under `root` alone: the same session
+ * may be attached in another terminal too.
  */
-export function plan(target: Session, here: Here): Plan {
-  if (target.id === here.id) return { kind: 'none' }
-  if (here.isBackground) {
-    return { kind: 'refuse', reason: 'This is a background session. Press ctrl+z to leave it, then pick another.' }
+export function descendant(ps: string, root: number, command: string): number | undefined {
+  const rows = ps.split('\n').flatMap(line => {
+    const [, pid, ppid, args] = /^\s*(\d+)\s+(\d+)\s+(.*?)\s*$/.exec(line) ?? []
+    return pid && ppid && args !== undefined ? [{ pid: Number(pid), ppid: Number(ppid), args }] : []
+  })
+  const under = new Set([root])
+  let size = 0
+  while (size !== under.size) {
+    size = under.size
+    for (const row of rows) if (under.has(row.ppid)) under.add(row.pid)
   }
-  if (target.kind === 'interactive') {
-    return { kind: 'refuse', reason: 'Open in another terminal. Run /bg there, then pick it here.' }
-  }
-  if (target.kind === 'background') {
-    return { kind: 'terminal', argv: ['claude', 'attach', target.jobId ?? target.id], cwd: target.cwd }
-  }
-  if (!here.isBusy && target.store !== undefined && target.store === here.store) {
-    return { kind: 'load', id: target.id }
-  }
-  return { kind: 'terminal', argv: ['claude', '--resume', target.id], cwd: target.cwd }
+  // The shell it is started through ends in the same words: the innermost is it.
+  const found = rows.filter(row => row.pid !== root && under.has(row.pid) && row.args.endsWith(command))
+  return found.find(row => !found.some(other => other.ppid === row.pid))?.pid
 }
 
 /** The same choice for the same id every time, so that a session keeps its color. */

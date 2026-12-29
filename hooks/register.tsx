@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Session, Status, View } from '../types'
-import { age, fit, group, merge, parseAgents, pick, plan, readTranscript, tilde } from './sessions'
+import { age, descendant, fit, group, merge, parseAgents, pick, plan, readTranscript, tilde } from './sessions'
 import type { Saved } from './sessions'
 
 const PANE = 'command-center'
@@ -17,6 +17,7 @@ const MAX_SAVED = 100
 
 const sessions = atom({ plugin: 'command-center', key: 'sessions' } as const, [] as Session[], { shape: 'sessions-1' })
 const current = atom({ plugin: 'command-center', key: 'current' } as const, '', { shape: 'current-1' })
+const hostId = atom({ plugin: 'command-center', key: 'host' } as const, '', { shape: 'host-1' })
 const view = atom({ plugin: 'command-center', key: 'view' } as const, { filter: 'all', limit: PAGE } as View, {
   shape: 'view-1',
 })
@@ -36,8 +37,6 @@ const HIGHLIGHT = 'userMessageBackground'
 
 type Known = { mtimeMs: number; saved: Saved | undefined }
 
-const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')))
-
 // Caches alone: a reload that loses them reads the files again.
 const known = new Map<string, Known>()
 let saved: Saved[] = []
@@ -46,6 +45,7 @@ let home = ''
 let isRefreshing = false
 let failure = ''
 let isTicking = false
+let isSwitching = false
 
 async function scan($: EngineInterface): Promise<void> {
   const root = `${(await $.env.get('CLAUDE_CONFIG_DIR')) || `${home}/.claude`}/projects`
@@ -107,6 +107,8 @@ async function refresh($: EngineInterface, isForced = false): Promise<void> {
     const list = merge(await listLive($), saved)
     const id = await $.session.id()
     if ((await read($, current)) !== id) await update($, current, () => id)
+    const beneath = ((await $.store.get(hostKey(id))) as string | undefined) ?? ''
+    if ((await read($, hostId)) !== beneath) await update($, hostId, () => beneath)
     if (JSON.stringify(await read($, sessions)) !== JSON.stringify(list)) await update($, sessions, () => list)
     failure = ''
   } catch (error) {
@@ -129,41 +131,138 @@ async function toggle($: EngineInterface): Promise<void> {
   void refresh($, true)
 }
 
+// Switching in place. The session the terminal was started in is the host: it
+// hands the terminal to `claude attach`, one session at a time, and stays
+// beneath. A pick made in the attached session is a request the host reads from
+// the store all sessions share: it ends that attach and starts the next. Ending
+// an attach ends the view alone; the session runs on in the daemon.
+const hostKey = (id: string) => `host:${id}`
+const requestKey = (id: string) => `request:${id}`
+
+async function find($: EngineInterface, id: string): Promise<Session | undefined> {
+  return (await listLive($)).find(one => one.id === id)
+}
+
+/** Makes the session one the daemon runs and answers its short id. */
+async function toBackground($: EngineInterface, target: Session): Promise<string> {
+  const live = await find($, target.id)
+  if (live?.kind === 'background' && live.jobId) return live.jobId
+  const ran = await $.process.run(['claude', '--bg', '--resume', target.id], { cwd: target.cwd, timeoutMs: 30_000 })
+  const started = await find($, target.id)
+  if (ran.exitCode !== 0 || !started?.jobId) {
+    throw new Error((ran.stderr || ran.stdout).trim().split('\n')[0] || 'the session did not start')
+  }
+  return started.jobId
+}
+
+/** Closes an idle session in its own terminal, once the person agrees. */
+async function release($: EngineInterface, target: Session): Promise<boolean> {
+  const move = 'Move it here'
+  const answer = await $.ui
+    .ask(`"${target.title}" is open in another terminal. Close it there and continue here?`, {
+      header: 'Switch',
+      options: [move, 'Cancel'],
+    })
+    .catch(() => 'Cancel')
+  if (answer !== move) return false
+  let isAsked = false
+  for (let i = 0; i < 40; i++) {
+    const live = await find($, target.id)
+    if (live === undefined || live.kind === 'background') return true
+    // Just after a turn it may read as busy for a moment: wait a little for that.
+    if (!isAsked && live.status === 'idle' && live.pid) {
+      await $.process.run(['kill', '-TERM', String(live.pid)])
+      isAsked = true
+    } else if (!isAsked && i >= 12) {
+      throw new Error('it is busy in the other terminal')
+    }
+    await $.clock.sleep(250)
+  }
+  throw new Error('the other terminal did not close it')
+}
+
+/** Holds the terminal for one session after another, until one is left with no next. */
+async function host($: EngineInterface, first: Session): Promise<void> {
+  const me = await $.session.id()
+  const pid = (await find($, me))?.pid
+  let next: Session | undefined = first
+  while (next !== undefined && next.id !== me) {
+    const shown: Session = next
+    next = undefined
+    const jobId = await toBackground($, shown)
+    await $.store.delete(requestKey(shown.id))
+    await $.store.set(hostKey(shown.id), me)
+    let isOpen = true
+    const attached = $.process
+      .run(['claude', 'attach', jobId], { cwd: shown.cwd, terminal: true })
+      .finally(() => {
+        isOpen = false
+      })
+    attached.catch(() => undefined)
+    try {
+      while (isOpen) {
+        await $.clock.sleep(150)
+        const request = (await $.store.get(requestKey(shown.id))) as Session | undefined
+        if (request === undefined) continue
+        await $.store.delete(requestKey(shown.id))
+        // Start what comes next before leaving, so that a failure keeps this one.
+        if (request.id !== me) await toBackground($, request).catch(() => undefined)
+        next = request
+        const { stdout } = await $.process.run(['ps', '-A', '-o', 'pid=,ppid=,args='])
+        const viewer = pid === undefined ? undefined : descendant(stdout, pid, `claude attach ${jobId}`)
+        if (viewer === undefined) throw new Error('the open view was not found')
+        await $.process.run(['kill', '-TERM', String(viewer)])
+        break
+      }
+      await attached
+    } finally {
+      await $.store.delete(hostKey(shown.id))
+    }
+  }
+}
+
 async function open($: EngineInterface, picked: Session): Promise<void> {
+  if (isSwitching) return
+  isSwitching = true
   try {
     // The row may be seconds old: a saved session may have been opened since.
     const live = await listLive($)
     const target = { ...picked, ...live.find(one => one.id === picked.id) }
     const id = await $.session.id()
-    const info = await $.session.info()
-    const step = plan(target, {
-      id,
-      store: parent(info.transcriptPath),
-      isBusy: info.state?.status === 'busy',
-      isBackground: live.some(one => one.id === id && one.kind === 'background'),
-    })
-    switch (step.kind) {
-      case 'none':
-        return
-      case 'refuse':
+    const isAttached = live.some(one => one.id === id && one.kind === 'background')
+    const owner = isAttached ? ((await $.store.get(hostKey(id))) as string | undefined) : undefined
+    if (isAttached && owner === undefined) {
+      $.ui.toast('Opened with claude attach. To switch here, open it from the Command Center of another session.')
+      return
+    }
+    const step = plan(target, id)
+    // The host waits beneath this session: going back to it moves nothing.
+    if (target.id !== owner) {
+      if (step.kind === 'none') return
+      if (step.kind === 'refuse') {
         $.ui.toast(step.reason)
         return
-      case 'load': {
-        const { skip } = await $.session.load({ id: step.id })
-        if (skip !== undefined) $.ui.toast(`Not switched: ${skip}`)
-        break
       }
-      case 'terminal': {
-        const { exitCode } = await $.process.run(step.argv, { cwd: step.cwd, terminal: true })
-        if (exitCode !== 0) $.ui.toast(`${step.argv.slice(0, 2).join(' ')} exited ${exitCode}`)
-        break
-      }
+      if (step.kind === 'move' && !(await release($, target))) return
     }
+    if (!isAttached) {
+      await host($, target)
+      return
+    }
+    await $.store.set(requestKey(id), target)
+    for (let i = 0; i < 25; i++) {
+      await $.clock.sleep(200)
+      if ((await $.store.get(requestKey(id))) === undefined) return
+    }
+    await $.store.delete(requestKey(id))
+    $.ui.toast('Not switched: the terminal this was opened from no longer answers.')
   } catch (error) {
     $.ui.toast(`Not switched: ${error instanceof Error ? error.message : String(error)}`)
+  } finally {
+    isSwitching = false
+    savedAt = 0
+    await refresh($, true)
   }
-  savedAt = 0
-  await refresh($, true)
 }
 
 export const register: Register = (on, options) => {
@@ -201,6 +300,7 @@ export const register: Register = (on, options) => {
     const { Box, Text, Button } = $.ui.resolve(e)
     const all = await read($, sessions)
     const id = await read($, current)
+    const beneath = await read($, hostId)
     const { filter, limit } = await read($, view)
     const now = await $.clock.now()
     const width = Math.max(16, e.props.bodyColumns)
@@ -242,7 +342,7 @@ export const register: Register = (on, options) => {
               {one.shown.map(row => {
                 const look = LOOK[row.status]
                 const isCurrent = row.id === id
-                const note = row.kind === 'interactive' && !isCurrent ? ' · other terminal' : ''
+                const note = row.kind !== 'interactive' || isCurrent ? '' : row.id === beneath ? ' · this terminal' : ' · other terminal'
                 return (
                   <Box flexDirection="column" width={width} {...(isCurrent ? { backgroundColor: HIGHLIGHT } : {})}>
                     <Button key={row.id} plain {...(isCurrent ? { autoFocus: true as const } : {})} onPress={() => void open($, row)}>

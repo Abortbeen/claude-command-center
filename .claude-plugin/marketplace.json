@@ -1,0 +1,6 @@
+{
+  "name": "claude-command-center",
+  "description": "A sidebar of every Claude Code session, with live status and switching",
+  "owner": { "name": "Abortbeen" },
+  "plugins": [{ "name": "command-center", "source": "./" }]
+}

@@ -1,0 +1,19 @@
+{
+  "name": "command-center",
+  "version": "0.1.0",
+  "description": "A sidebar listing every Claude Code session by project, with live status, that switches to the one you pick",
+  "author": { "name": "Abortbeen" },
+  "homepage": "https://github.com/Abortbeen/claude-command-center",
+  "repository": "https://github.com/Abortbeen/claude-command-center",
+  "license": "MIT",
+  "keywords": ["sessions", "sidebar", "command-center", "agents"],
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "autoOpen": {
+      "type": "boolean",
+      "title": "Open at start",
+      "description": "Open the sidebar when a session starts (terminals of 144 columns or more)",
+      "default": true
+    }
+  }
+}
